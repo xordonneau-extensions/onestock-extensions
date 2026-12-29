@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Retours / Pickup</title>
+<style>
+  body { margin: 0; font: 15px/1.5 system-ui, sans-serif; color: #1f2933; background: #fff; }
+  main { padding: 24px; }
+  h1 { margin: 0 0 16px; font-size: 20px; }
+  #order-id { font-weight: 600; user-select: all; overflow-wrap: anywhere; }
+  .error { color: #b42318; }
+  button { margin-top: 16px; padding: 8px 16px; font: inherit; cursor: pointer; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Retours / Pickup</h1>
+  <p id="status" role="status">Chargement…</p>
+  <p id="result" hidden>Commande : <span id="order-id"></span></p>
+  <button id="close" type="button">Fermer</button>
+</main>
+
+<script>
+  const statusEl = document.getElementById("status");
+  const resultEl = document.getElementById("result");
+  const orderIdEl = document.getElementById("order-id");
+
+  // parent_url est fourni par OneStock dans l'URL de l'iframe.
+  let parentOrigin = null;
+  try {
+    parentOrigin = new URL(new URLSearchParams(location.search).get("parent_url")).origin;
+  } catch {
+    console.warn("parent_url absent ou invalide");
+  }
+
+  function send(message) {
+    // Aucun de ces messages ne contient de donnée sensible : "*" reste acceptable en secours.
+    window.parent.postMessage(message, parentOrigin || "*");
+  }
+
+  function resize() {
+    send({ type: "extension_resize", height: Math.ceil(document.querySelector("main").getBoundingClientRect().height) });
+  }
+
+  function showError(text) {
+    statusEl.textContent = text;
+    statusEl.className = "error";
+    statusEl.hidden = false;
+    resize();
+  }
+
+  const timer = setTimeout(
+    () => showError("Aucune donnée reçue de OneStock. Ouvrez cette page depuis le détail d'une commande."),
+    5000
+  );
+
+  window.addEventListener("message", (event) => {
+    if (event.source !== window.parent) return;
+    if (parentOrigin && event.origin !== parentOrigin) return;
+    if (!event.data || event.data.type !== "onestock_data") return;
+
+    clearTimeout(timer);
+    const orderId = event.data.data && event.data.data.order_id;
+    if (!orderId) {
+      showError("OneStock a répondu, mais sans order_id.");
+      return;
+    }
+    orderIdEl.textContent = orderId;
+    statusEl.hidden = true;
+    resultEl.hidden = false;
+    resize();
+  });
+
+  document.getElementById("close").addEventListener("click", () => send({ type: "extension_close" }));
+
+  // À envoyer une fois l'écouteur en place : OneStock répond avec onestock_data.
+  send({ type: "extension_ready" });
+</script>
+</body>
+</html>
