@@ -28,10 +28,16 @@ function isSignatureValid(signature, extensionId, userId, secret) {
   });
 }
 
+// Copie du body pour les logs, sans le mot de passe ni le token.
+function maskSecrets(body) {
+  return JSON.stringify(body, (key, value) => (key === "password" || key === "token" ? "***" : value));
+}
+
 // fetch() interdit un body sur un GET, or OneStock en attend un : on passe par http(s).request.
 function callOneStock(method, path, body) {
   const url = new URL(env("ONESTOCK_API_URL").replace(/\/+$/, "") + path);
   const payload = JSON.stringify(body);
+  console.log(`→ ${method} ${url.href} body=${maskSecrets(body)}`);
   const client = url.protocol === "http:" ? http : https;
 
   return new Promise((resolve, reject) => {
@@ -40,7 +46,11 @@ function callOneStock(method, path, body) {
       {
         method,
         timeout: 8000,
-        headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload) },
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Length": Buffer.byteLength(payload),
+          "User-Agent": "onestock-extension-returns/1.0",
+        },
       },
       (response) => {
         let text = "";
@@ -48,6 +58,9 @@ function callOneStock(method, path, body) {
         response.on("data", (chunk) => (text += chunk));
         response.on("error", reject);
         response.on("end", () => {
+          // Le contenu des réponses réussies n'est pas journalisé : token et données client.
+          const { server, via, "content-type": type } = response.headers;
+          console.log(`← ${method} ${path} HTTP ${response.statusCode} ${JSON.stringify({ server, via, type })}`);
           if (response.statusCode < 200 || response.statusCode >= 300) {
             return reject(new Error(`${method} ${path} : HTTP ${response.statusCode} ${text.slice(0, 300)}`));
           }
