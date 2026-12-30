@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maquette Retours et pickup</title>
+<meta name="claude:search" content="Maquette de modale de back office : liste des retours d une commande, avec date de pickup, créneau horaire et instructions modifiables pour chaque retour. Données fictives, enregistrement simulé.">
+<style>
+  :root {
+    color-scheme: light;
+    --ink: #1d2733; --muted: #5a6877; --line: #d5dce3; --field: #8593a1;
+    --bg: #eef1f4; --accent: #0b5cad; --ok: #17663a; --error: #b42318;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; padding: 24px 16px; font: 15px/1.5 system-ui, sans-serif; color: var(--ink); background: var(--bg); }
+  main { max-width: 760px; margin: 0 auto; }
+  h1 { margin: 0; font-size: 22px; line-height: 1.3; }
+  h2 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+  .intro { margin: 4px 0 20px; color: var(--muted); }
+  .intro strong { color: var(--ink); }
+  .mock { margin: 0 0 16px; font-size: 13px; color: var(--muted); }
+
+  .return { margin-bottom: 16px; padding: 20px; background: #fff; border: 1px solid var(--line); border-radius: 8px; }
+  .head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; justify-content: space-between; }
+  .state { font-size: 13px; font-weight: 600; color: var(--accent); }
+  .state.done { color: var(--ok); }
+  .meta { margin: 4px 0 16px; font-size: 14px; color: var(--muted); }
+
+  fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+  .grid { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 16px; align-items: start; }
+  .wide { grid-column: 1 / -1; }
+  label { display: block; margin-bottom: 4px; font-size: 14px; font-weight: 600; }
+  input, textarea { width: 100%; min-height: 40px; padding: 8px 10px; font: inherit; color: inherit; background: #fff; border: 1px solid var(--field); border-radius: 6px; }
+  textarea { display: block; min-height: 68px; resize: vertical; }
+  :disabled:is(input, textarea) { color: var(--muted); background: #f5f7f9; border-color: var(--line); }
+  [aria-invalid="true"] { border-color: var(--error); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .error { margin: 4px 0 0; font-size: 13px; color: var(--error); }
+
+  .actions { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 16px; }
+  .message { margin: 0; font-size: 14px; color: var(--muted); }
+  .message.saved { color: var(--ok); }
+  button { min-height: 40px; padding: 8px 16px; font: inherit; font-weight: 600; border: 1px solid var(--accent); border-radius: 6px; cursor: pointer; color: #fff; background: var(--accent); }
+  button.secondary { color: var(--accent); background: #fff; }
+  button:disabled { color: var(--muted); background: #e6eaee; border-color: #e6eaee; cursor: default; }
+
+  @media (max-width: 560px) {
+    .grid { grid-template-columns: 1fr 1fr; }
+    .date { grid-column: 1 / -1; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <p class="mock">Maquette : données fictives, rien n'est envoyé à OneStock.</p>
+  <h1>Retours et pickup</h1>
+  <p class="intro">Commande <strong id="order-id"></strong>, <span id="count"></span></p>
+  <div id="list"></div>
+</main>
+
+<template id="return-template">
+  <form class="return" novalidate>
+    <div class="head">
+      <h2></h2>
+      <span class="state"></span>
+    </div>
+    <p class="meta"></p>
+    <fieldset>
+      <div class="grid">
+        <div class="date">
+          <label data-for="pickup_date">Date de pickup</label>
+          <input type="date" name="pickup_date">
+          <p class="error" data-error="pickup_date" hidden></p>
+        </div>
+        <div>
+          <label data-for="earliest_pickup_time">Heure au plus tôt</label>
+          <input type="time" name="earliest_pickup_time">
+          <p class="error" data-error="earliest_pickup_time" hidden></p>
+        </div>
+        <div>
+          <label data-for="latest_pickup_time">Heure au plus tard</label>
+          <input type="time" name="latest_pickup_time">
+          <p class="error" data-error="latest_pickup_time" hidden></p>
+        </div>
+        <div class="wide">
+          <label data-for="pickup_instructions">Instructions de pickup</label>
+          <textarea name="pickup_instructions" rows="2" placeholder="Ex. : sonner à l'accueil, quai B"></textarea>
+        </div>
+      </div>
+    </fieldset>
+    <div class="actions">
+      <button type="submit">Enregistrer</button>
+      <button type="button" class="secondary">Annuler</button>
+      <p class="message" role="status"></p>
+    </div>
+  </form>
+</template>
+
+<script>
+  // Date locale au format AAAA-MM-JJ, décalée de quelques jours pour que la maquette reste crédible.
+  function day(offset) {
+    const d = new Date();
+    d.setDate(d.getDate() + offset);
+    return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0")].join("-");
+  }
+  const frenchDate = (iso) => iso.split("-").reverse().join("/");
+
+  // ----- Données fictives : à modifier librement -----
+  const ORDER_ID = "CMD-EXEMPLE-001";
+  const RETURNS = [
+    {
+      id: "retour-exemple-0001", state: "returning", created: day(-2), items: 2,
+      pickup_date: day(3), earliest_pickup_time: "09:00", latest_pickup_time: "12:00",
+      pickup_instructions: "Sonner à l'accueil, le colis est au rez-de-chaussée."
+    },
+    {
+      id: "retour-exemple-0002", state: "returning", created: day(-1), items: 1,
+      pickup_date: "", earliest_pickup_time: "", latest_pickup_time: "", pickup_instructions: ""
+    },
+    {
+      id: "retour-exemple-0003", state: "returned", created: day(-15), items: 1,
+      pickup_date: day(-12), earliest_pickup_time: "14:00", latest_pickup_time: "17:00",
+      pickup_instructions: "Quai B, demander le responsable."
+    }
+  ];
+  // ---------------------------------------------------
+
+  const FIELDS = ["pickup_date", "earliest_pickup_time", "latest_pickup_time", "pickup_instructions"];
+  const STATES = { returning: "Retour en cours", returned: "Retourné" };
+
+  function validate(values) {
+    const errors = {};
+    if (!values.pickup_date) errors.pickup_date = "Indiquez une date.";
+    else if (values.pickup_date < day(0)) errors.pickup_date = "Choisissez une date à partir d'aujourd'hui.";
+    if (!values.earliest_pickup_time) errors.earliest_pickup_time = "Indiquez une heure.";
+    if (!values.latest_pickup_time) errors.latest_pickup_time = "Indiquez une heure.";
+    else if (values.earliest_pickup_time && values.latest_pickup_time <= values.earliest_pickup_time) {
+      errors.latest_pickup_time = "Doit être après l'heure au plus tôt.";
+    }
+    return errors;
+  }
+
+  function createReturn(data, index) {
+    const form = document.getElementById("return-template").content.cloneNode(true).querySelector("form");
+    const [save, cancel] = form.querySelectorAll("button");
+    const message = form.querySelector(".message");
+    const editable = data.state === "returning";
+
+    form.querySelector("h2").textContent = data.id;
+    form.setAttribute("aria-label", `Retour ${data.id}`);
+    form.querySelector(".state").textContent = STATES[data.state] || data.state;
+    form.querySelector(".state").classList.toggle("done", !editable);
+    form.querySelector(".meta").textContent =
+      `Créé le ${frenchDate(data.created)}, ${data.items} article${data.items > 1 ? "s" : ""}`;
+
+    for (const name of FIELDS) {
+      const input = form.elements[name];
+      input.id = `${name}-${index}`;
+      form.querySelector(`[data-for="${name}"]`).htmlFor = input.id;
+      const error = form.querySelector(`[data-error="${name}"]`);
+      if (error) {
+        error.id = `${input.id}-error`;
+        input.setAttribute("aria-describedby", error.id);
+      }
+    }
+
+    const read = () => Object.fromEntries(FIELDS.map((name) => [name, form.elements[name].value.trim()]));
+    const isDirty = () => FIELDS.some((name) => read()[name] !== data[name]);
+
+    function showErrors(errors) {
+      form.querySelectorAll("[data-error]").forEach((el) => {
+        const text = errors[el.dataset.error] || "";
+        el.textContent = text;
+        el.hidden = !text;
+        form.elements[el.dataset.error].setAttribute("aria-invalid", String(Boolean(text)));
+      });
+    }
+    function setMessage(text, saved = false) {
+      message.textContent = text;
+      message.classList.toggle("saved", saved);
+    }
+    function refresh() {
+      save.disabled = cancel.disabled = !isDirty();
+    }
+    function reset() {
+      FIELDS.forEach((name) => (form.elements[name].value = data[name]));
+      showErrors({});
+      setMessage("");
+      refresh();
+    }
+
+    form.addEventListener("input", (event) => {
+      const error = form.querySelector(`[data-error="${event.target.name}"]`);
+      if (error) {
+        error.hidden = true;
+        event.target.setAttribute("aria-invalid", "false");
+      }
+      setMessage(isDirty() ? "Modifications non enregistrées" : "");
+      refresh();
+    });
+    cancel.addEventListener("click", reset);
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const values = read();
+      const errors = validate(values);
+      showErrors(errors);
+      const firstError = FIELDS.find((name) => errors[name]);
+      if (firstError) {
+        setMessage("");
+        form.elements[firstError].focus();
+        return;
+      }
+      // Version réelle : appel au backend ici.
+      Object.assign(data, values);
+      reset();
+      setMessage("Pickup enregistré (simulation)", true);
+    });
+
+    reset();
+    if (editable) {
+      form.elements.pickup_date.min = day(0);
+    } else {
+      form.querySelector("fieldset").disabled = true;
+      save.hidden = cancel.hidden = true;
+      setMessage("Retour terminé : le pickup n'est plus modifiable.");
+    }
+    return form;
+  }
+
+  document.getElementById("order-id").textContent = ORDER_ID;
+  document.getElementById("count").textContent =
+    RETURNS.length ? `${RETURNS.length} retour${RETURNS.length > 1 ? "s" : ""}` : "aucun retour créé";
+  document.getElementById("list").append(...RETURNS.map(createReturn));
+</script>
+</body>
+</html>
